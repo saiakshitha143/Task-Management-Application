@@ -1,0 +1,275 @@
+import { useState } from "react";
+import { useParams, useLocation } from "wouter";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Circle,
+  Pencil,
+  Trash2,
+  CalendarDays,
+  AlignLeft,
+  Tag,
+  Clock,
+  AlertTriangle,
+} from "lucide-react";
+import Layout from "@/components/layout";
+import TaskFormDialog from "@/components/task-form-dialog";
+import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  useGetTask,
+  useDeleteTask,
+  useCompleteTask,
+  getGetTaskQueryKey,
+  getListTasksQueryKey,
+  getGetTaskStatsQueryKey,
+} from "@workspace/api-client-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useToast } from "@/hooks/use-toast";
+import { cn } from "@/lib/utils";
+import { format, isPast, parseISO } from "date-fns";
+
+const statusConfig = {
+  todo: { label: "To Do", color: "bg-muted text-muted-foreground" },
+  in_progress: { label: "In Progress", color: "bg-primary/10 text-primary" },
+  done: { label: "Done", color: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400" },
+};
+
+const priorityConfig = {
+  low: { label: "Low", color: "bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400", dot: "bg-blue-500" },
+  medium: { label: "Medium", color: "bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400", dot: "bg-amber-500" },
+  high: { label: "High", color: "bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400", dot: "bg-red-500" },
+};
+
+export default function TaskDetail() {
+  const { id } = useParams<{ id: string }>();
+  const [, navigate] = useLocation();
+  const [showEdit, setShowEdit] = useState(false);
+  const [showDelete, setShowDelete] = useState(false);
+
+  const taskId = Number(id);
+  const qc = useQueryClient();
+  const { toast } = useToast();
+
+  const { data: task, isLoading } = useGetTask(taskId, {
+    query: { enabled: !!taskId, queryKey: getGetTaskQueryKey(taskId) },
+  });
+  const deleteTask = useDeleteTask();
+  const completeTask = useCompleteTask();
+
+  function handleDelete() {
+    deleteTask.mutate(
+      { id: taskId },
+      {
+        onSuccess: () => {
+          toast({ title: "Task deleted" });
+          qc.invalidateQueries({ queryKey: getListTasksQueryKey() });
+          qc.invalidateQueries({ queryKey: getGetTaskStatsQueryKey() });
+          navigate("/tasks");
+        },
+        onError: () => toast({ title: "Failed to delete task", variant: "destructive" }),
+      }
+    );
+  }
+
+  function handleComplete() {
+    completeTask.mutate(
+      { id: taskId },
+      {
+        onSuccess: () => {
+          qc.invalidateQueries({ queryKey: getGetTaskQueryKey(taskId) });
+          qc.invalidateQueries({ queryKey: getListTasksQueryKey() });
+          qc.invalidateQueries({ queryKey: getGetTaskStatsQueryKey() });
+        },
+        onError: () => toast({ title: "Failed to update task", variant: "destructive" }),
+      }
+    );
+  }
+
+  const isOverdue = task?.dueDate && task.status !== "done" && isPast(parseISO(task.dueDate));
+
+  return (
+    <Layout>
+      <div className="p-6 max-w-2xl mx-auto space-y-6">
+        {/* Back button */}
+        <button
+          data-testid="button-back"
+          onClick={() => navigate("/tasks")}
+          className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Back to tasks
+        </button>
+
+        {isLoading ? (
+          <div className="space-y-4">
+            <div className="h-8 w-2/3 bg-muted animate-pulse rounded" />
+            <div className="h-4 w-1/2 bg-muted animate-pulse rounded" />
+            <div className="h-24 bg-muted animate-pulse rounded-xl" />
+          </div>
+        ) : !task ? (
+          <div className="text-center py-16">
+            <p className="text-muted-foreground">Task not found</p>
+            <Button variant="outline" className="mt-4" onClick={() => navigate("/tasks")}>
+              Go back
+            </Button>
+          </div>
+        ) : (
+          <>
+            {/* Task header */}
+            <div className="bg-card border border-card-border rounded-xl p-5 space-y-4">
+              <div className="flex items-start gap-3">
+                <button
+                  data-testid="button-complete-task"
+                  onClick={handleComplete}
+                  disabled={completeTask.isPending}
+                  className="mt-0.5 text-muted-foreground hover:text-primary transition-colors flex-shrink-0"
+                >
+                  {task.status === "done"
+                    ? <CheckCircle2 className="w-6 h-6 text-green-500" />
+                    : <Circle className="w-6 h-6" />
+                  }
+                </button>
+                <div className="flex-1 min-w-0">
+                  <h1 className={cn(
+                    "text-xl font-bold leading-tight",
+                    task.status === "done" && "line-through text-muted-foreground"
+                  )}>
+                    {task.title}
+                  </h1>
+                  <div className="flex items-center gap-2 mt-2 flex-wrap">
+                    <span className={cn("text-xs px-2 py-1 rounded-md font-medium", statusConfig[task.status].color)}>
+                      {statusConfig[task.status].label}
+                    </span>
+                    <span className={cn("text-xs px-2 py-1 rounded-md font-medium flex items-center gap-1", priorityConfig[task.priority].color)}>
+                      <span className={cn("w-1.5 h-1.5 rounded-full", priorityConfig[task.priority].dot)} />
+                      {priorityConfig[task.priority].label} priority
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 flex-shrink-0">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setShowEdit(true)}
+                    data-testid="button-edit-task"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setShowDelete(true)}
+                    data-testid="button-delete-task"
+                    className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {/* Details */}
+            <div className="bg-card border border-card-border rounded-xl divide-y divide-card-border">
+              {task.description && (
+                <div className="p-4 flex gap-3">
+                  <AlignLeft className="w-4 h-4 text-muted-foreground flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs text-muted-foreground mb-1 font-medium uppercase tracking-wide">Description</p>
+                    <p className="text-sm leading-relaxed">{task.description}</p>
+                  </div>
+                </div>
+              )}
+              {task.dueDate && (
+                <div className="p-4 flex gap-3 items-center">
+                  <CalendarDays className={cn("w-4 h-4 flex-shrink-0", isOverdue ? "text-destructive" : "text-muted-foreground")} />
+                  <div>
+                    <p className="text-xs text-muted-foreground mb-1 font-medium uppercase tracking-wide">Due date</p>
+                    <p className={cn("text-sm font-medium flex items-center gap-1", isOverdue && "text-destructive")}>
+                      {isOverdue && <AlertTriangle className="w-3.5 h-3.5" />}
+                      {format(parseISO(task.dueDate), "MMMM d, yyyy")}
+                      {isOverdue && <span className="text-xs font-normal">(overdue)</span>}
+                    </p>
+                  </div>
+                </div>
+              )}
+              <div className="p-4 flex gap-3 items-center">
+                <Clock className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1 font-medium uppercase tracking-wide">Created</p>
+                  <p className="text-sm">{format(new Date(task.createdAt), "MMMM d, yyyy 'at' h:mm a")}</p>
+                </div>
+              </div>
+              <div className="p-4 flex gap-3 items-center">
+                <Tag className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1 font-medium uppercase tracking-wide">Last updated</p>
+                  <p className="text-sm">{format(new Date(task.updatedAt), "MMMM d, yyyy 'at' h:mm a")}</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="flex items-center gap-3">
+              <Button
+                onClick={handleComplete}
+                disabled={completeTask.isPending}
+                variant={task.status === "done" ? "outline" : "default"}
+                className="gap-2"
+                data-testid="button-toggle-complete"
+              >
+                {task.status === "done"
+                  ? <><Circle className="w-4 h-4" /> Mark as to do</>
+                  : <><CheckCircle2 className="w-4 h-4" /> Mark as done</>
+                }
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setShowEdit(true)}
+                className="gap-2"
+                data-testid="button-edit-task-secondary"
+              >
+                <Pencil className="w-4 h-4" />
+                Edit
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {task && (
+        <TaskFormDialog open={showEdit} onOpenChange={setShowEdit} task={task} />
+      )}
+
+      <AlertDialog open={showDelete} onOpenChange={setShowDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete task?</AlertDialogTitle>
+            <AlertDialogDescription>
+              "{task?.title}" will be permanently deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="button-cancel-delete">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="button-confirm-delete"
+              onClick={handleDelete}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Layout>
+  );
+}

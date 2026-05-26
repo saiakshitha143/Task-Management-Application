@@ -1,0 +1,317 @@
+import { useState } from "react";
+import { Link } from "wouter";
+import { Plus, Search, Trash2, Pencil, CheckCircle2, Circle, AlertTriangle, Filter } from "lucide-react";
+import Layout from "@/components/layout";
+import TaskFormDialog from "@/components/task-form-dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  useListTasks,
+  useDeleteTask,
+  useCompleteTask,
+  getListTasksQueryKey,
+  getGetTaskStatsQueryKey,
+} from "@workspace/api-client-react";
+import type { Task } from "@workspace/api-client-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useToast } from "@/hooks/use-toast";
+import { cn } from "@/lib/utils";
+import { format, isPast, parseISO } from "date-fns";
+
+const statusConfig = {
+  todo: { label: "To Do", color: "bg-muted text-muted-foreground" },
+  in_progress: { label: "In Progress", color: "bg-primary/10 text-primary" },
+  done: { label: "Done", color: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400" },
+};
+
+const priorityConfig = {
+  low: { label: "Low", dot: "bg-blue-500" },
+  medium: { label: "Medium", dot: "bg-amber-500" },
+  high: { label: "High", dot: "bg-red-500" },
+};
+
+type StatusFilter = "all" | "todo" | "in_progress" | "done";
+type PriorityFilter = "all" | "low" | "medium" | "high";
+
+function TaskCard({ task, onEdit, onDelete }: { task: Task; onEdit: (t: Task) => void; onDelete: (t: Task) => void }) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const completeTask = useCompleteTask();
+  const isOverdue = task.dueDate && task.status !== "done" && isPast(parseISO(task.dueDate));
+
+  function handleComplete(e: React.MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    completeTask.mutate(
+      { id: task.id },
+      {
+        onSuccess: () => {
+          qc.invalidateQueries({ queryKey: getListTasksQueryKey() });
+          qc.invalidateQueries({ queryKey: getGetTaskStatsQueryKey() });
+        },
+        onError: () => toast({ title: "Failed to update task", variant: "destructive" }),
+      }
+    );
+  }
+
+  return (
+    <div
+      data-testid={`task-card-${task.id}`}
+      className={cn(
+        "bg-card border border-card-border rounded-xl p-4 group transition-all hover:shadow-sm",
+        task.status === "done" && "opacity-60"
+      )}
+    >
+      <div className="flex items-start gap-3">
+        <button
+          data-testid={`button-complete-${task.id}`}
+          onClick={handleComplete}
+          disabled={completeTask.isPending}
+          className="mt-0.5 text-muted-foreground hover:text-primary transition-colors flex-shrink-0"
+        >
+          {task.status === "done"
+            ? <CheckCircle2 className="w-5 h-5 text-green-500" />
+            : <Circle className="w-5 h-5" />
+          }
+        </button>
+        <div className="flex-1 min-w-0">
+          <Link href={`/tasks/${task.id}`}>
+            <h3 className={cn(
+              "text-sm font-semibold hover:text-primary transition-colors cursor-pointer",
+              task.status === "done" && "line-through text-muted-foreground"
+            )}>
+              {task.title}
+            </h3>
+          </Link>
+          {task.description && (
+            <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{task.description}</p>
+          )}
+          <div className="flex items-center gap-2 mt-2 flex-wrap">
+            <span className={cn("text-xs px-1.5 py-0.5 rounded-md font-medium", statusConfig[task.status].color)}>
+              {statusConfig[task.status].label}
+            </span>
+            <span className="flex items-center gap-1 text-xs text-muted-foreground">
+              <span className={cn("w-1.5 h-1.5 rounded-full", priorityConfig[task.priority].dot)} />
+              {priorityConfig[task.priority].label}
+            </span>
+            {task.dueDate && (
+              <span className={cn(
+                "text-xs flex items-center gap-0.5",
+                isOverdue ? "text-destructive font-medium" : "text-muted-foreground"
+              )}>
+                {isOverdue && <AlertTriangle className="w-3 h-3" />}
+                {format(parseISO(task.dueDate), "MMM d")}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+          <button
+            data-testid={`button-edit-${task.id}`}
+            onClick={(e) => { e.stopPropagation(); onEdit(task); }}
+            className="p-1.5 rounded-md hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+          <button
+            data-testid={`button-delete-${task.id}`}
+            onClick={(e) => { e.stopPropagation(); onDelete(task); }}
+            className="p-1.5 rounded-md hover:bg-destructive/10 transition-colors text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function Tasks() {
+  const [showNewTask, setShowNewTask] = useState(false);
+  const [editTask, setEditTask] = useState<Task | null>(null);
+  const [deleteTask, setDeleteTask] = useState<Task | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>("all");
+
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const { data: tasks, isLoading } = useListTasks(
+    statusFilter !== "all" ? { status: statusFilter } : undefined
+  );
+  const deleteTaskMutation = useDeleteTask();
+
+  const filtered = (tasks ?? []).filter((t) => {
+    const matchesPriority = priorityFilter === "all" || t.priority === priorityFilter;
+    const matchesSearch = !search || t.title.toLowerCase().includes(search.toLowerCase());
+    return matchesPriority && matchesSearch;
+  });
+
+  function handleDelete() {
+    if (!deleteTask) return;
+    deleteTaskMutation.mutate(
+      { id: deleteTask.id },
+      {
+        onSuccess: () => {
+          toast({ title: "Task deleted" });
+          qc.invalidateQueries({ queryKey: getListTasksQueryKey() });
+          qc.invalidateQueries({ queryKey: getGetTaskStatsQueryKey() });
+          setDeleteTask(null);
+        },
+        onError: () => toast({ title: "Failed to delete task", variant: "destructive" }),
+      }
+    );
+  }
+
+  return (
+    <Layout>
+      <div className="p-6 max-w-4xl mx-auto space-y-5">
+        {/* Header */}
+        <div className="flex items-center justify-between">
+          <h1 className="text-2xl font-bold tracking-tight">Tasks</h1>
+          <Button
+            data-testid="button-new-task"
+            onClick={() => setShowNewTask(true)}
+            className="gap-2"
+          >
+            <Plus className="w-4 h-4" />
+            New task
+          </Button>
+        </div>
+
+        {/* Filters */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Input
+              data-testid="input-search"
+              placeholder="Search tasks..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-9 h-9"
+            />
+          </div>
+          <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
+            <SelectTrigger data-testid="select-status-filter" className="w-36 h-9">
+              <Filter className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All statuses</SelectItem>
+              <SelectItem value="todo">To Do</SelectItem>
+              <SelectItem value="in_progress">In Progress</SelectItem>
+              <SelectItem value="done">Done</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={priorityFilter} onValueChange={(v) => setPriorityFilter(v as PriorityFilter)}>
+            <SelectTrigger data-testid="select-priority-filter" className="w-36 h-9">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All priorities</SelectItem>
+              <SelectItem value="low">Low</SelectItem>
+              <SelectItem value="medium">Medium</SelectItem>
+              <SelectItem value="high">High</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        {/* Count */}
+        {!isLoading && (
+          <p className="text-xs text-muted-foreground">
+            {filtered.length} {filtered.length === 1 ? "task" : "tasks"} found
+          </p>
+        )}
+
+        {/* Task list */}
+        {isLoading ? (
+          <div className="space-y-3">
+            {[...Array(5)].map((_, i) => (
+              <div key={i} className="h-20 bg-card border border-card-border rounded-xl animate-pulse" />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="text-center py-16">
+            <Circle className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
+            <p className="text-sm font-medium text-muted-foreground">No tasks found</p>
+            <p className="text-xs text-muted-foreground/60 mt-1">
+              {search || statusFilter !== "all" || priorityFilter !== "all"
+                ? "Try adjusting your filters"
+                : "Create your first task to get started"}
+            </p>
+            {!search && statusFilter === "all" && priorityFilter === "all" && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-4"
+                onClick={() => setShowNewTask(true)}
+                data-testid="button-empty-new-task"
+              >
+                <Plus className="w-3.5 h-3.5 mr-1.5" />
+                New task
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {filtered.map((task) => (
+              <TaskCard
+                key={task.id}
+                task={task}
+                onEdit={setEditTask}
+                onDelete={setDeleteTask}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      <TaskFormDialog open={showNewTask} onOpenChange={setShowNewTask} />
+      {editTask && (
+        <TaskFormDialog
+          open={!!editTask}
+          onOpenChange={(open) => !open && setEditTask(null)}
+          task={editTask}
+        />
+      )}
+
+      <AlertDialog open={!!deleteTask} onOpenChange={(open) => !open && setDeleteTask(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete task?</AlertDialogTitle>
+            <AlertDialogDescription>
+              "{deleteTask?.title}" will be permanently deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="button-cancel-delete">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="button-confirm-delete"
+              onClick={handleDelete}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Layout>
+  );
+}
